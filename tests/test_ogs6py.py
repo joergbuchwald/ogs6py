@@ -801,6 +801,465 @@ class TestiOGS(unittest.TestCase):
         self.assertEqual(
             dfe.at[10, 'iteration_number'], 5)
 
+    def test_xpath_property_with_newline(self):
+        xml = """<?xml version='1.0' encoding='ISO-8859-1'?>
+<OpenGeoSysProject>
+    <meshes>
+        <mesh>
+            tunnel.vtu
+        </mesh>
+    </meshes>
+    <processes>
+        <process>
+            <constitutive_relation id="0">
+                <youngs_modulus>
+                    E
+                </youngs_modulus>
+            </constitutive_relation>
+        </process>
+    </processes>
+    <media>
+        <medium id="0">
+            <phases>
+                <phase>
+                    <type>
+                        Solid
+                    </type>
+                    <components>
+                        <component>
+                            <name>
+                                H2O
+                            </name>
+                            <properties>
+                                <property>
+                                    <name>
+                                        density
+                                    </name>
+                                    <type>
+                                        Constant
+                                    </type>
+                                    <value>1000</value>
+                                </property>
+                            </properties>
+                        </component>
+                    </components>
+                    <properties>
+                        <property>
+                            <name>
+                                thermal_expansivity
+                            </name>
+                            <type>
+                                Constant
+                            </type>
+                            <value>
+                                1.7e-5
+                            </value>
+                        </property>
+                        <property>
+                            <name>
+                                density
+                            </name>
+                            <type>
+                                Constant
+                            </type>
+                            <value>2300</value>
+                        </property>
+                    </properties>
+                </phase>
+            </phases>
+            <properties>
+                <property>
+                    <name>
+                        porosity
+                    </name>
+                    <type>
+                        Constant
+                    </type>
+                    <value>0.15</value>
+                </property>
+                <property>
+                    <name>
+                        permeability
+                    </name>
+                    <type>
+                        Constant
+                    </type>
+                    <value>1e-17 2e-17</value>
+                </property>
+                <property>
+                    <name>
+                        saturation
+                    </name>
+                    <type>
+                        SaturationVanGenuchten
+                    </type>
+                    <exponent>0.5</exponent>
+                </property>
+                <property>
+                    <name>
+                        relative_permeability
+                    </name>
+                    <type>
+                        RelativePermeabilityVanGenuchten
+                    </type>
+                    <exponent>0.6</exponent>
+                </property>
+                <property>
+                    <name>
+                        biot_coefficient
+                    </name>
+                    <type>
+                        Parameter
+                    </type>
+                    <parameter_name>
+                        biot_param
+                    </parameter_name>
+                </property>
+            </properties>
+        </medium>
+    </media>
+    <parameters>
+        <parameter>
+            <name>
+                E
+            </name>
+            <type>
+                Constant
+            </type>
+            <value>2e9</value>
+        </parameter>
+        <parameter>
+            <name>
+                biot_param
+            </name>
+            <type>
+                Constant
+            </type>
+            <value>0.6</value>
+        </parameter>
+        <parameter>
+            <name>
+                temp_param
+            </name>
+            <type>
+                Constant
+            </type>
+            <value>1</value>
+        </parameter>
+    </parameters>
+    <process_variables>
+        <process_variable>
+            <name>
+                displacement
+            </name>
+            <components>2</components>
+            <order>1</order>
+            <initial_condition>
+                E
+            </initial_condition>
+            <boundary_conditions>
+                <boundary_condition>
+                    <mesh>
+                        tunnel
+                    </mesh>
+                    <type>Dirichlet</type>
+                    <parameter>E</parameter>
+                </boundary_condition>
+            </boundary_conditions>
+        </process_variable>
+    </process_variables>
+</OpenGeoSysProject>
+"""
+        from ogs6py.classes.build_tree import (
+            BuildTree,
+            find_xpath,
+            findall_xpath,
+            normalize_xpath,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            in_prj = os.path.join(tmpdir, "newline.prj")
+            out_prj = os.path.join(tmpdir, "newline_out.prj")
+            with open(in_prj, "w", encoding="ISO-8859-1") as fh:
+                fh.write(xml)
+
+            model = ogs6py.OGS(INPUT_FILE=in_prj, PROJECT_FILE=out_prj)
+
+            # property_dataframe resolves parameters, tensors, van Genuchten, and constants with newlines
+            df = model.property_dataframe()
+            self.assertIn("Porosity", df["title"].values)
+            self.assertIn("Biot-Willis coefficient", df["title"].values)
+            self.assertIn("Young's modulus", df["title"].values)
+
+            # Direct XPath queries with single quotes, double quotes, attributes, nested & multi-node predicates
+            model.replace_text(
+                "0.25",
+                xpath="./media/medium[@id='0']/properties/property[name='porosity']/value",
+            )
+            self.assertEqual(
+                find_xpath(
+                    model.tree.getroot(),
+                    './media/medium[properties/property/name="porosity"]/properties/property[name="porosity"]/value',
+                ).text,
+                "0.25",
+            )
+            self.assertEqual(
+                len(
+                    findall_xpath(
+                        model.tree.getroot(),
+                        "./media/medium/properties/property[name='porosity']/name[.='porosity']",
+                    )
+                ),
+                1,
+            )
+            self.assertEqual(
+                len(
+                    findall_xpath(
+                        model.tree.getroot(),
+                        "./media/medium/phases/phase[type='Solid' and properties/property[name='density']]",
+                    )
+                ),
+                1,
+            )
+            self.assertEqual(
+                len(
+                    findall_xpath(
+                        model.tree.getroot(),
+                        "./media/medium/properties/property[normalize-space(name)='porosity']",
+                    )
+                ),
+                1,
+            )
+
+            # High-level setters & helpers with newline-padded tags
+            model.replace_medium_property_value(mediumid=0, name="porosity", value=0.35)
+            model.replace_phase_property_value(
+                mediumid=0, phase="Solid", name="thermal_expansivity", value=2.1e-5
+            )
+            model.replace_phase_property_value(
+                mediumid=0, phase="Solid", component="H2O", name="density", value=1025
+            )
+            model.replace_parameter_value(name="E", value=3e9)
+            model.replace_parameter(
+                name="E",
+                parametertype="Function",
+                taglist=["expression"],
+                textlist=["3e9"],
+            )
+            self.assertEqual(
+                find_xpath(
+                    model.tree.getroot(), "./parameters/parameter[name='E']/expression"
+                ).text,
+                "3e9",
+            )
+            self.assertIsNone(
+                find_xpath(
+                    model.tree.getroot(), "./parameters/parameter[name='E']/value"
+                )
+            )
+
+            # ProcessVars add_bc / add_st with newline-padded process_variable name
+            model.process_variables.add_bc(
+                process_variable_name="displacement",
+                mesh="tunnel",
+                type="Dirichlet",
+                component="0",
+                parameter="E",
+            )
+            model.process_variables.add_st(
+                process_variable_name="displacement",
+                mesh="tunnel",
+                type="Nodal",
+                parameter="E",
+            )
+
+            # add_element / add_block / remove_element / replace_mesh / deactivate / include
+            model.add_element(
+                parent_xpath="./media/medium/properties/property[name='porosity']",
+                tag="extra",
+                text="ok",
+            )
+            model.add_block(
+                "note",
+                parent_xpath="./media/medium/phases/phase[type='Solid']",
+                taglist=["label"],
+                textlist=["checked"],
+            )
+            model.remove_element(
+                xpath="./media/medium/properties/property[name='porosity']",
+                tag="extra",
+                text="ok",
+            )
+            model.remove_element(
+                xpath="./parameters/parameter[name='temp_param']"
+            )
+            self.assertIsNone(
+                find_xpath(
+                    model.tree.getroot(), "./parameters/parameter[name='temp_param']"
+                )
+            )
+            model.replace_mesh(oldmesh="tunnel.vtu", newmesh="tunnel_new.vtu")
+            self.assertEqual(
+                model.tree.getroot().find("./meshes/mesh").text, "tunnel_new.vtu"
+            )
+            self.assertEqual(
+                model.tree.getroot()
+                .find("./process_variables/process_variable/boundary_conditions/boundary_condition/mesh")
+                .text,
+                "tunnel_new",
+            )
+            model.deactivate_property(name="density", mediumid=0, phase="Solid")
+            model.deactivate_parameter(name="biot_param")
+            model.add_include(
+                parent_xpath="./media/medium/phases/phase[type='Solid']",
+                file="extra.xml",
+            )
+            model.replace_block_by_include(
+                xpath="./media/medium/phases/phase[type='Solid']",
+                filename="solid_nl.xml",
+            )
+            model.write_input(keep_includes=True)
+            self.assertTrue(os.path.isfile(os.path.join(tmpdir, "solid_nl.xml")))
+
+            # BuildTree.get_child_tag_for_type with newline-padded subtag
+            phases_root = ET.fromstring(
+                "<phases><phase><type>\n  Solid\n</type></phase></phases>"
+            )
+            self.assertIsNotNone(
+                BuildTree.get_child_tag_for_type(phases_root, "phase", "Solid")
+            )
+            self.assertEqual(
+                normalize_xpath("./media/medium[@label=\"name='x'\"]/property[name='p']"),
+                "./media/medium[@label=\"name='x'\"]/property[name[normalize-space(.)=normalize-space('p')]]",
+            )
+            self.assertEqual(normalize_xpath("./"), ".")
+
+    def test_xpath_newline_edge_cases_and_errors(self):
+        from ogs6py.classes.build_tree import findall_xpath
+
+        xml = """<OpenGeoSysProject>
+            <mesh>
+                bulk.vtu
+            </mesh>
+            <media>
+                <medium id="0">
+                    <phases>
+                        <phase><type/></phase>
+                        <phase>
+                            <type>
+                                Gas
+                            </type>
+                            <components>
+                                <component><name/></component>
+                            </components>
+                        </phase>
+                    </phases>
+                    <properties>
+                        <property><name/></property>
+                    </properties>
+                </medium>
+            </media>
+            <parameters>
+                <parameter><name/></parameter>
+            </parameters>
+        </OpenGeoSysProject>"""
+        model = ogs6py.OGS(XMLSTRING=xml)
+        model.replace_mesh(oldmesh="bulk.vtu", newmesh="bulk2.vtu")
+        self.assertEqual(model.tree.getroot().find("./mesh").text, "bulk2.vtu")
+        with self.assertRaises(RuntimeError):
+            model.replace_phase_property_value(mediumid=0, phase="Missing", name="x", value=1)
+        with self.assertRaises(RuntimeError):
+            model.replace_phase_property_value(
+                mediumid=0, phase="Gas", component="MissingComp", name="x", value=1
+            )
+        with self.assertRaises(RuntimeError):
+            model.replace_parameter(name="MissingParam", parametertype="Constant")
+        # replace_parameter skips name/type in taglist and handles None textlist entries
+        model.add_block(
+            "parameter",
+            parent_xpath="./parameters",
+            taglist=["name", "type", "value"],
+            textlist=["\n  P1\n", "Constant", "1"],
+        )
+        model.replace_parameter(
+            name="P1",
+            parametertype="Constant",
+            taglist=["name", "type", "value", "empty_tag"],
+            textlist=["ignored", "ignored", "42", None],
+        )
+        self.assertEqual(
+            model.tree.getroot().find("./parameters/parameter[value='42']/type").text,
+            "Constant",
+        )
+        # BuildTree.get_child_tag_for_type skips None/non-matching tags cleanly
+        from ogs6py.classes.build_tree import BuildTree
+
+        phases_root = ET.fromstring(
+            "<phases><phase><type/><name>x</name></phase>"
+            "<phase><type>Liquid</type></phase>"
+            "<phase><type>\n  Solid\n</type></phase></phases>"
+        )
+        self.assertIsNotNone(
+            BuildTree.get_child_tag_for_type(phases_root, "phase", "Solid")
+        )
+        # restart() with newline-wrapped displacement process_variable & initial_condition
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pvd_path = os.path.join(tmpdir, "sim.pvd")
+            with open(pvd_path, "w", encoding="utf-8") as fh:
+                fh.write(
+                    '<VTKFile><Collection>'
+                    '<DataSet timestep="1.0" file="sim_ts_1.vtu"/>'
+                    '</Collection></VTKFile>'
+                )
+            restart_xml = """<OpenGeoSysProject>
+                <mesh>\n  init.vtu\n</mesh>
+                <time_loop>
+                    <processes><process><time_stepping>
+                        <t_initial>0</t_initial><t_end>10</t_end>
+                    </time_stepping></process></processes>
+                    <output><type>VTK</type><prefix>sim</prefix></output>
+                </time_loop>
+                <parameters>
+                    <parameter><name>\n  disp0\n</name><type>Constant</type><values>1 1</values></parameter>
+                    <parameter><name>\n  pres0\n</name><type>Constant</type><value>0</value></parameter>
+                </parameters>
+                <process_variables>
+                    <process_variable>
+                        <name>\n  displacement\n</name>
+                        <components>\n  2\n</components>
+                        <initial_condition>\n  disp0\n</initial_condition>
+                    </process_variable>
+                    <process_variable>
+                        <name>\n  pressure\n</name>
+                        <components>1</components>
+                        <initial_condition>\n  pres0\n</initial_condition>
+                    </process_variable>
+                </process_variables>
+            </OpenGeoSysProject>"""
+            rmodel = ogs6py.OGS(XMLSTRING=restart_xml)
+            rmodel.output_dir = os.path.join(tmpdir)
+            from pathlib import Path
+
+            rmodel.output_dir = Path(tmpdir)
+            rmodel.restart(zero_displacement=True)
+            self.assertEqual(
+                rmodel.tree.getroot().find("./parameters/parameter[values='0 0']/type").text,
+                "Constant",
+            )
+            self.assertEqual(
+                rmodel.tree.getroot().find("./parameters/parameter[field_name='pressure']/type").text,
+                "MeshNode",
+            )
+        # Non-list XPath result and invalid XPath fallback
+        self.assertEqual(
+            findall_xpath(model.tree.getroot(), "./media/medium"),
+            [model.tree.getroot().find("./media/medium")],
+        )
+        with self.assertRaises(KeyError):
+            findall_xpath(model.tree.getroot(), "count(./media/medium)")
+        with self.assertRaises(SyntaxError):
+            findall_xpath(model.tree.getroot(), "./media[")
+
 
 if __name__ == '__main__':
     unittest.main()

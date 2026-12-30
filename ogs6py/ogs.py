@@ -38,6 +38,7 @@ from ogs6py.classes import (
     python_script,
     timeloop,
 )
+from ogs6py.classes.build_tree import find_xpath, findall_xpath
 from ogs6py.classes.properties import (
     Property,
     PropertySet,
@@ -205,12 +206,15 @@ class OGS:
     def _get_parameter_pointer(
         cls, root: ET.Element, name: str, xpath: str
     ) -> ET.Element:
-        params = root.findall(xpath)
+        params = findall_xpath(root, xpath)
         parameterpointer = None
+        target = name.strip()
         for parameter in params:
             for paramproperty in parameter:
-                if (paramproperty.tag == "name") and (
-                    paramproperty.text == name
+                if (
+                    paramproperty.tag == "name"
+                    and paramproperty.text is not None
+                    and paramproperty.text.strip() == target
                 ):
                     parameterpointer = parameter
         if parameterpointer is None:
@@ -238,12 +242,16 @@ class OGS:
     @classmethod
     def _get_phase_pointer(cls, root: ET.Element, phase: str) -> ET.Element:
         phases = root.findall("./phases/phase")
-        phasetypes = root.findall("./phases/phase/type")
-        phasecounter = None
-        for i, phasetype in enumerate(phasetypes):
-            if phasetype.text == phase:
-                phasecounter = i
-        phasepointer = phases[phasecounter]
+        phasepointer = None
+        target = phase.strip()
+        for phase_element in phases:
+            phasetype = phase_element.find("type")
+            if (
+                phasetype is not None
+                and phasetype.text is not None
+                and phasetype.text.strip() == target
+            ):
+                phasepointer = phase_element
         if phasepointer is None:
             msg = "Phase not found"
             raise RuntimeError(msg)
@@ -254,12 +262,16 @@ class OGS:
         cls, root: ET.Element, component: str
     ) -> ET.Element:
         components = root.findall("./components/component")
-        componentnames = root.findall("./components/component/name")
-        componentcounter = None
-        for i, componentname in enumerate(componentnames):
-            if componentname.text == component:
-                componentcounter = i
-        componentpointer = components[componentcounter]
+        componentpointer = None
+        target = component.strip()
+        for component_element in components:
+            componentname = component_element.find("name")
+            if (
+                componentname is not None
+                and componentname.text is not None
+                and componentname.text.strip() == target
+            ):
+                componentpointer = component_element
         if componentpointer is None:
             msg = "Component not found"
             raise RuntimeError(msg)
@@ -306,7 +318,7 @@ class OGS:
             value of the attribute keyword
         """
         root = self._get_root()
-        parents = root.findall(parent_xpath)
+        parents = findall_xpath(root, parent_xpath)
         for parent in parents:
             if tag is not None:
                 q = ET.SubElement(parent, tag)
@@ -339,7 +351,7 @@ class OGS:
 
     def _add_includes(self, root: ET.Element) -> None:
         for add_include in self.add_includes:
-            parent = root.findall(add_include["parent_xpath"])
+            parent = findall_xpath(root, add_include["parent_xpath"])
             newelement = []
             for i, entry in enumerate(parent):
                 newelement.append(ET.SubElement(entry, "include"))
@@ -373,7 +385,7 @@ class OGS:
 
         """
         root = self._get_root()
-        parents = root.findall(parent_xpath)
+        parents = findall_xpath(root, parent_xpath)
         for parent in parents:
             q = ET.SubElement(parent, blocktag)
             if block_attrib is not None:
@@ -442,7 +454,7 @@ class OGS:
         xpath : `str`
         """
         root = self._get_root()
-        elements = root.findall(xpath)
+        elements = findall_xpath(root, xpath)
         if tag is None:
             for element in elements:
                 element.getparent().remove(element)
@@ -450,7 +462,14 @@ class OGS:
             for element in elements:
                 sub_elements = element.getchildren()
                 for sub_element in sub_elements:
-                    if sub_element.tag == tag and sub_element.text == text:
+                    if sub_element.tag == tag and (
+                        sub_element.text == text
+                        or (
+                            text is not None
+                            and sub_element.text is not None
+                            and sub_element.text.strip() == text.strip()
+                        )
+                    ):
                         sub_element.getparent().remove(sub_element)
 
     def replace_text(
@@ -471,8 +490,8 @@ class OGS:
             Default: -1
         """
         root = self._get_root()
-        find_xpath = root.findall(xpath)
-        for i, entry in enumerate(find_xpath):
+        find_xpath_matches = findall_xpath(root, xpath)
+        for i, entry in enumerate(find_xpath_matches):
             if occurrence < 0 or i == occurrence:
                 entry.text = str(value)
 
@@ -498,8 +517,8 @@ class OGS:
             "Note: Includes are only written if write_input(keep_includes=True) is called."
         )
         root = self._get_root()
-        find_xpath = root.findall(xpath)
-        for i, entry in enumerate(find_xpath):
+        find_xpath_matches = findall_xpath(root, xpath)
+        for i, entry in enumerate(find_xpath_matches):
             if i == occurrence:
                 self.include_elements.append(entry)
                 self.include_files.append(self.prjfile.parent / filename)
@@ -514,22 +533,34 @@ class OGS:
         """
         root = self._get_root()
         bulkmesh = root.find("./mesh")
+        oldmesh_clean = oldmesh.strip()
         if bulkmesh is not None:
-            if bulkmesh.text == oldmesh:
+            if (
+                bulkmesh.text is not None
+                and bulkmesh.text.strip() == oldmesh_clean
+            ):
                 bulkmesh.text = newmesh
             else:
                 msg = "Bulk mesh name and oldmesh argument don't agree."
                 raise RuntimeError(msg)
         all_occurrences_meshsection = root.findall("./meshes/mesh")
         for occurrence in all_occurrences_meshsection:
-            if occurrence.text == oldmesh:
+            if (
+                occurrence.text is not None
+                and occurrence.text.strip() == oldmesh_clean
+            ):
                 occurrence.text = newmesh
         all_occurrences = root.findall(".//mesh")
         for occurrence in all_occurrences:
             if occurrence not in all_occurrences_meshsection:
-                oldmesh_stripped = os.path.split(oldmesh)[1].replace(".vtu", "")
+                oldmesh_stripped = os.path.split(oldmesh_clean)[1].replace(
+                    ".vtu", ""
+                )
                 newmesh_stripped = os.path.split(newmesh)[1].replace(".vtu", "")
-                if occurrence.text == oldmesh_stripped:
+                if (
+                    occurrence.text is not None
+                    and occurrence.text.strip() == oldmesh_stripped
+                ):
                     occurrence.text = newmesh_stripped
 
     def replace_parameter(
@@ -553,20 +584,21 @@ class OGS:
             values of parameter
         """
         root = self._get_root()
-        parameterpath = "./parameters/parameter[name='" + name + "']"
-        parent = root.find(parameterpath)
+        parent = self._get_parameter_pointer(
+            root, name, "./parameters/parameter"
+        )
         children = parent.getchildren()
         for child in children:
             if child.tag not in ["name", "type"]:
-                self.remove_element(f"{parameterpath}/{child.tag}")
-        paramtype = root.find(f"{parameterpath}/type")
+                parent.remove(child)
+        paramtype = parent.find("./type")
         paramtype.text = parametertype
         if (taglist is not None) and (textlist is not None):
             for i, tag in enumerate(taglist):
                 if tag not in ["name", "type"]:
-                    self.add_element(
-                        parent_xpath=parameterpath, tag=tag, text=textlist[i]
-                    )
+                    q = ET.SubElement(parent, tag)
+                    if textlist[i] is not None:
+                        q.text = str(textlist[i])
 
     def replace_parameter_value(
         self, name: str = "", value: int = 0, valuetag: str = "value"
@@ -728,9 +760,9 @@ class OGS:
         tree = ET.parse(pvdfile)
         xpath = "./Collection/DataSet"
         root_pvd = tree.getroot()
-        find_xpath = root_pvd.findall(xpath)
-        lastfile = find_xpath[-1].attrib["file"]
-        last_time = find_xpath[-1].attrib["timestep"]
+        pvd_datasets = root_pvd.findall(xpath)
+        lastfile = pvd_datasets[-1].attrib["file"]
+        last_time = pvd_datasets[-1].attrib["timestep"]
         try:
             bulk_mesh = root_prj.find("./mesh").text
         except AttributeError:
@@ -762,28 +794,35 @@ class OGS:
             "./process_variables/process_variable/initial_condition"
         )
         for i, process_var in enumerate(process_vars):
-            if process_var.text == "displacement" and zero_displacement is True:
+            pv_name = (
+                process_var.text.strip() if process_var.text is not None else ""
+            )
+            ic_name = (
+                ic_names[i].text.strip() if ic_names[i].text is not None else ""
+            )
+            if pv_name == "displacement" and zero_displacement is True:
                 print(
                     "Please make sure that epsilon_ip is removed from the VTU file before you run OGS."
                 )
                 zero = {"1": "0", "2": "0 0", "3": "0 0 0"}
-                cpnts = root_prj.find(
-                    "./process_variables/process_variable[name='displacement']/components"
-                ).text
+                cpnts = find_xpath(
+                    root_prj,
+                    "./process_variables/process_variable[name='displacement']/components",
+                ).text.strip()
                 self.replace_parameter(
-                    name=ic_names[i].text,
+                    name=ic_name,
                     parametertype="Constant",
                     taglist=["values"],
                     textlist=[zero[cpnts]],
                 )
             else:
                 self.replace_parameter(
-                    name=ic_names[i].text,
+                    name=ic_name,
                     parametertype="MeshNode",
                     taglist=["mesh", "field_name"],
                     textlist=[
                         lastfile.split("/")[-1].replace(".vtu", ""),
-                        process_var.text,
+                        pv_name,
                     ],
                 )
         self.remove_element("./processes/process/initial_stress")
@@ -1078,7 +1117,7 @@ class OGS:
             "./processes/process/constitutive_relation"
         ):
             medium = self._get_medium_pointer(root, entry.attrib.get("id", "0"))
-            parent = medium.find("./phases/phase[type='Solid']/properties")
+            parent = find_xpath(medium, "./phases/phase[type='Solid']/properties")
             taglist = ["name", "type", "parameter_name"]
             for subentry in entry:
                 if subentry.tag in [
@@ -1088,7 +1127,13 @@ class OGS:
                     "poissons_ratios",
                     "shear_moduli",
                 ]:
-                    textlist = [subentry.tag, "Parameter", subentry.text]
+                    textlist = [
+                        subentry.tag,
+                        "Parameter",
+                        subentry.text.strip()
+                        if subentry.text is not None
+                        else None,
+                    ]
                     q = ET.SubElement(parent, "property")
                     for i, tag in enumerate(taglist):
                         r = ET.SubElement(q, tag)
@@ -1097,30 +1142,40 @@ class OGS:
 
         for location in location_pointer:
             # resolve parameters
-            parameter_names_add = newtree.findall(
-                f"./media/medium/{location_pointer[location]}properties/property[type='Parameter']/parameter_name"
+            parameter_names_add = findall_xpath(
+                newtree,
+                f"./media/medium/{location_pointer[location]}properties/property[type='Parameter']/parameter_name",
             )
-            parameter_names = [name.text for name in parameter_names_add]
+            parameter_names = [
+                name.text.strip()
+                for name in parameter_names_add
+                if name.text is not None
+            ]
             for parameter_name in parameter_names:
-                param_type = newtree.find(
-                    f"./parameters/parameter[name='{parameter_name}']/type"
-                ).text
+                param_type = find_xpath(
+                    newtree,
+                    f"./parameters/parameter[name='{parameter_name}']/type",
+                ).text.strip()
                 if param_type == "Constant":
-                    param_value = newtree.findall(
-                        f"./parameters/parameter[name='{parameter_name}']/value"
+                    param_value = findall_xpath(
+                        newtree,
+                        f"./parameters/parameter[name='{parameter_name}']/value",
                     )
                     param_value.append(
-                        newtree.find(
-                            f"./parameters/parameter[name='{parameter_name}']/values"
+                        find_xpath(
+                            newtree,
+                            f"./parameters/parameter[name='{parameter_name}']/values",
                         )
                     )
-                    property_type = newtree.findall(
-                        f"./media/medium/{location_pointer[location]}properties/property[parameter_name='{parameter_name}']/type"
+                    property_type = findall_xpath(
+                        newtree,
+                        f"./media/medium/{location_pointer[location]}properties/property[parameter_name='{parameter_name}']/type",
                     )
                     for entry in property_type:
                         entry.text = "Constant"
-                    property_value = newtree.findall(
-                        f"./media/medium/{location_pointer[location]}properties/property[parameter_name='{parameter_name}']/parameter_name"
+                    property_value = findall_xpath(
+                        newtree,
+                        f"./media/medium/{location_pointer[location]}properties/property[parameter_name='{parameter_name}']/parameter_name",
                     )
                     for entry in property_value:
                         entry.tag = "value"
@@ -1129,10 +1184,12 @@ class OGS:
             expand_tensors(self, numofmedia, multidim_prop, root, location)
             expand_van_genuchten(self, numofmedia, root, location)
             property_names = [
-                name.text
-                for name in newtree.findall(
-                    f"./media/medium/{location_pointer[location]}properties/property/name"
+                name.text.strip()
+                for name in findall_xpath(
+                    newtree,
+                    f"./media/medium/{location_pointer[location]}properties/property/name",
                 )
+                if name.text is not None
             ]
             property_names = list(dict.fromkeys(property_names))
             values: dict[str, list] = {}
@@ -1144,19 +1201,24 @@ class OGS:
                     for medium_id in range(numofmedia):
                         if medium_id in mediamapping:
                             medium = self._get_medium_pointer(root, medium_id)
-                            proptytype = medium.find(
-                                f"./{location_pointer[location]}properties/property[name='{name}']/type"
+                            proptytype = find_xpath(
+                                medium,
+                                f"./{location_pointer[location]}properties/property[name='{name}']/type",
                             )
                             if proptytype is None:
                                 values[name].append(
                                     Value(mediamapping[medium_id], None)
                                 )
                             else:
-                                if proptytype.text == "Constant":
-                                    value_entry = medium.find(
-                                        f"./{location_pointer[location]}properties/property[name='{name}']/value"
-                                    ).text
-                                    value_entry_list = value_entry.split(" ")
+                                if (
+                                    proptytype.text is not None
+                                    and proptytype.text.strip() == "Constant"
+                                ):
+                                    value_entry = find_xpath(
+                                        medium,
+                                        f"./{location_pointer[location]}properties/property[name='{name}']/value",
+                                    ).text.strip()
+                                    value_entry_list = value_entry.split()
                                     if len(value_entry_list) == 1:
                                         values[name].append(
                                             Value(

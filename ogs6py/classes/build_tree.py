@@ -7,7 +7,81 @@ Copyright (c) 2012-2021, OpenGeoSys Community (http://www.opengeosys.org)
 """
 
 
+import re
+
 from lxml import etree as ET
+
+_CHILD_EQ_RE = re.compile(
+    r"('[^']*'|\"[^\"]*\")"
+    r"|(?<![\w@.)/:-])((?:\.{1,2}/)*[A-Za-z_][\w.-]*(?:/[A-Za-z_][\w.-]*)*|\.(?=\s*!?=))"
+    r"\s*(!?=)\s*('[^']*'|\"[^\"]*\")"
+)
+
+
+def _rewrite_predicate(segment: str) -> str:
+    def _replace(match: re.Match[str]) -> str:
+        if match.group(1) is not None:
+            return match.group(0)
+        lhs, op, rhs = match.group(2), match.group(3), match.group(4)
+        if lhs == ".":
+            return f"normalize-space(.){op}normalize-space({rhs})"
+        return f"{lhs}[normalize-space(.){op}normalize-space({rhs})]"
+
+    return _CHILD_EQ_RE.sub(_replace, segment)
+
+
+def normalize_xpath(xpath: str) -> str:
+    """Rewrite child-text predicates in an XPath query to tolerate surrounding whitespace/newlines."""
+    normalized = (
+        xpath.rstrip("/") if xpath != "/" and xpath.endswith("/") else xpath
+    )
+    parts: list[str] = []
+    last = 0
+    depth = 0
+    quote: str | None = None
+    for idx, ch in enumerate(normalized):
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+        elif ch == "[":
+            if depth == 0:
+                parts.append(normalized[last : idx + 1])
+                last = idx + 1
+            depth += 1
+        elif ch == "]" and depth > 0:
+            depth -= 1
+            if depth == 0:
+                parts.append(_rewrite_predicate(normalized[last:idx]))
+                parts.append("]")
+                last = idx + 1
+    parts.append(normalized[last:])
+    return "".join(parts)
+
+
+def findall_xpath(
+    element: ET._Element | ET._ElementTree, xpath: str
+) -> list[ET._Element]:
+    """Find all matching elements using whitespace-tolerant XPath evaluation."""
+    normalized = normalize_xpath(xpath)
+    try:
+        result = element.xpath(normalized)
+    except ET.XPathEvalError:
+        return element.findall(xpath)
+    if isinstance(result, list):
+        return result
+    return element.findall(xpath)
+
+
+def find_xpath(
+    element: ET._Element | ET._ElementTree, xpath: str
+) -> ET._Element | None:
+    """Return the first element matching a whitespace-tolerant XPath query."""
+    matches = findall_xpath(element, xpath)
+    return matches[0] if matches else None
+
 
 # pylint: disable=C0103, R0902, R0914, R0913
 class BuildTree:
@@ -89,8 +163,10 @@ class BuildTree:
         for child in parent:
             if child.tag == tag:
                 for subchild in child:
-                    if (subchild.tag == subtag) and (
-                        subchild.text == subtagval
+                    if (
+                        subchild.tag == subtag
+                        and subchild.text is not None
+                        and subchild.text.strip() == subtagval.strip()
                     ):
                         q = child
         return q

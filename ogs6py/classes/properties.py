@@ -14,6 +14,8 @@ from typing import Any
 
 from lxml import etree as ET
 
+from ogs6py.classes.build_tree import findall_xpath
+
 
 @dataclass
 class Value:
@@ -170,18 +172,19 @@ def expand_tensors(
     root: ET.Element,
     location: str,
 ) -> None:
+    tobedeleted = []
     for medium_id in range(numofmedia):
         medium = obj._get_medium_pointer(root, medium_id)
-        const_props = medium.findall(
-            f"./{location_pointer[location]}properties/property[type='Constant']/value"
+        const_props = findall_xpath(
+            medium,
+            f"./{location_pointer[location]}properties/property[type='Constant']/value",
         )
-        tobedeleted = []
         for prop in const_props:
-            proplist = prop.text.split(" ")
+            proplist = prop.text.strip().split()
             tags = prop.getparent().getchildren()
             for tag in tags:
                 if tag.tag == "name":
-                    name = tag.text
+                    name = tag.text.strip()
                     multidim_prop[medium_id][name] = len(proplist)
             if multidim_prop[medium_id][name] > 1:
                 properties_level = prop.getparent().getparent()
@@ -201,25 +204,33 @@ def expand_tensors(
 def expand_van_genuchten(
     obj: OGS, numofmedia: int, root: ET.Element, location: str
 ) -> None:
+    tobedeleted = []
     for medium_id in range(numofmedia):
         medium = obj._get_medium_pointer(root, medium_id)
-        sat_vg_props = medium.findall(
-            f"./{location_pointer[location]}properties/property[type='SaturationVanGenuchten']"
+        sat_vg_props = findall_xpath(
+            medium,
+            f"./{location_pointer[location]}properties/property[type='SaturationVanGenuchten']",
         )
-        relperm_vg_props = medium.findall(
-            f"./{location_pointer[location]}properties/property[type='RelativePermeabilityVanGenuchten']"
+        relperm_vg_props = findall_xpath(
+            medium,
+            f"./{location_pointer[location]}properties/property[type='RelativePermeabilityVanGenuchten']",
         )
         vg_properties = [sat_vg_props, relperm_vg_props]
-        tobedeleted = []
         for vg_property in vg_properties:
             for prop in vg_property:
                 proplist = prop.getchildren()
                 const_taglist = ["name", "type", "value"]
                 prefix = ""
                 for subprop in proplist:
-                    if "SaturationVanGenuchten" in subprop.text:
+                    if (
+                        subprop.text is not None
+                        and "SaturationVanGenuchten" in subprop.text
+                    ):
                         prefix = "vgsat_"
-                    elif "RelativePermeabilityVanGenuchten" in subprop.text:
+                    elif (
+                        subprop.text is not None
+                        and "RelativePermeabilityVanGenuchten" in subprop.text
+                    ):
                         prefix = "vgrelperm_"
                 for subprop in proplist:
                     if subprop.tag not in ["name", "type"]:
