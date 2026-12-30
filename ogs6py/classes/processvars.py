@@ -11,6 +11,7 @@ from typing import Any
 from lxml import etree as ET
 
 from ogs6py.classes import build_tree
+from ogs6py.classes.build_tree import find_xpath
 
 
 class ProcessVars(build_tree.BuildTree):
@@ -91,8 +92,9 @@ class ProcessVars(build_tree.BuildTree):
             msg = "No type given."
             raise KeyError(msg)
         process_variable_name = args["process_variable_name"]
-        pv = self.root.find(
-            f"./process_variables/process_variable[name='{process_variable_name}']"
+        pv = find_xpath(
+            self.root,
+            f"./process_variables/process_variable[name='{process_variable_name}']",
         )
         if pv is None:
             msg = "You need to set initial condition for that process variable first."
@@ -172,8 +174,9 @@ class ProcessVars(build_tree.BuildTree):
             msg = "No type given."
             raise KeyError(msg)
         process_variable_name = args["process_variable_name"]
-        pv = self.root.find(
-            f"./process_variables/process_variable[name='{process_variable_name}']"
+        pv = find_xpath(
+            self.root,
+            f"./process_variables/process_variable[name='{process_variable_name}']",
         )
         if pv is None:
             msg = "You need to set initial condition for that process variable first."
